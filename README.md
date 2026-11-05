@@ -11,6 +11,8 @@
 - Real-time **clipping planes** (X, Y, Z axes) with adjustable offset, rotation, and lighting.
 - Quick preset views (Top, Isometric, Front, Side).
 
+![img_1.png](img_1.png)
+
 ### 2. Morphogenerator Parameters
 - **Simulate Mode**:
   - Real-time calculation of internal, external, and total **DSI** (Degree of Swirling Interaction) and petal geometry metrics.
@@ -19,15 +21,21 @@
   - **Multi-Inlet Modes**:
     - **Angular**: Configure peripheral fluid streams from 1 to 10 inlets with adjustable angular width ($\theta$), rotation angle ($0^\circ - 360^\circ$), auto-rotation animation, and equispaced distribution.
     - **Radial**: Configure concentric layered streams (1 to 10 concentric rings).
+    
+  ![img.png](img.png)
    
 - **Optimize Mode**:
   - Specify target DSI or perimeter metrics to analytically solve for matching (Q, N) pairs.
   - Instant side-by-side preview of predicted streamline topologies.
 
+  ![img_2.png](img_2.png)
+
 
 ### 3. Correlation Plots
 - Choose different variables to plot.
 - Interactive series selection, customizable styling, and direct image/vector export.
+
+![img_3.png](img_3.png)
 
 ---
 
