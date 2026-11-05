@@ -116,6 +116,7 @@ def build_side_sectors(
     theta: Optional[Union[float, int, Sequence[float]]] = None,
     rotation_deg: float = 0.0,
     spacing: str = "equispaced",
+    colors: Optional[Sequence[str]] = None,
 ) -> List[SideSector]:
     """Build the list of SideSector objects based on user input parameters.
 
@@ -136,6 +137,13 @@ def build_side_sectors(
         return []
 
     actual_sides = n_sides if n_sides is not None and n_sides > 0 else 1
+
+    def get_color(idx: int) -> str:
+        if colors is not None and len(colors) > 0:
+            if idx < len(colors) and colors[idx]:
+                return colors[idx]
+            return colors[idx % len(colors)]
+        return SIDE_PALETTE[idx % len(SIDE_PALETTE)]
 
     # Contiguous mode with multiple inlets: at most actual_sides - 1 user values, last is auto-calculated
     if spacing == "contiguous" and actual_sides >= 2:
@@ -166,7 +174,7 @@ def build_side_sectors(
 
         curr_start = rotation_deg % 360.0
         for i, width in enumerate(final_thetas):
-            color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+            color = get_color(i)
             sectors.append(SideSector(i, curr_start, width, color))
             curr_start = (curr_start + width) % 360.0
         return sectors
@@ -183,7 +191,7 @@ def build_side_sectors(
         if spacing == "contiguous":
             curr_start = rotation_deg % 360.0
             for i, width in enumerate(thetas_list):
-                color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+                color = get_color(i)
                 sectors.append(SideSector(i, curr_start, width, color))
                 curr_start = (curr_start + width) % 360.0
         else:
@@ -191,7 +199,7 @@ def build_side_sectors(
             step = 360.0 / len(thetas_list)
             for i, width in enumerate(thetas_list):
                 start = (rotation_deg + i * step) % 360.0
-                color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+                color = get_color(i)
                 sectors.append(SideSector(i, start, width, color))
         return sectors
 
@@ -208,7 +216,7 @@ def build_side_sectors(
 
         for i in range(calculated_sides):
             start = (rotation_deg + i * theta_val) % 360.0
-            color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+            color = get_color(i)
             sectors.append(SideSector(i, start, theta_val, color))
         return sectors
 
@@ -217,7 +225,7 @@ def build_side_sectors(
         width = 360.0 / actual_sides
         for i in range(actual_sides):
             start = (rotation_deg + i * width) % 360.0
-            color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+            color = get_color(i)
             sectors.append(SideSector(i, start, width, color))
         return sectors
 
@@ -227,14 +235,14 @@ def build_side_sectors(
         # Place sectors contiguously
         for i in range(actual_sides):
             start = (rotation_deg + i * theta_val) % 360.0
-            color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+            color = get_color(i)
             sectors.append(SideSector(i, start, theta_val, color))
     else:
         # Equispaced placement around 360°
         step = 360.0 / actual_sides
         for i in range(actual_sides):
             start = (rotation_deg + i * step) % 360.0
-            color = SIDE_PALETTE[i % len(SIDE_PALETTE)]
+            color = get_color(i)
             sectors.append(SideSector(i, start, theta_val, color))
 
     return sectors
@@ -318,6 +326,7 @@ class MorphoVisualizer:
         theta: Optional[Union[float, int, Sequence[float]]] = None,
         rotation_deg: float = 0.0,
         spacing: str = "equispaced",
+        colors: Optional[Sequence[str]] = None,
     ) -> Tuple[np.ndarray, List[SideSector], float]:
         """Classify each streamline into Central (0), Side Sector k (k+1), or Unassigned (-1).
 
@@ -333,6 +342,7 @@ class MorphoVisualizer:
             theta=theta,
             rotation_deg=rotation_deg,
             spacing=spacing,
+            colors=colors,
         )
 
         labels = np.full(self.n_points, -1, dtype=int)
@@ -778,18 +788,23 @@ class MorphoVisualizer:
         show_legend: bool = False,
         n_blades: Optional[int] = None,
         show_blades: bool = True,
-    ) -> Tuple[PILImage.Image, List[SideSector], float]:
+        central_color: Optional[str] = None,
+        peripheral_colors: Optional[Sequence[str]] = None,
+        return_hitboxes: bool = False,
+    ) -> Union[Tuple[PILImage.Image, List[SideSector], float], Tuple[PILImage.Image, List[SideSector], float, List[dict]]]:
         """Render both Inlet and Outlet planes side-by-side as a PIL Image without inside legends.
 
         Returns:
-            Tuple of (pil_image, sectors_list, r_q).
+            Tuple of (pil_image, sectors_list, r_q) or (pil_image, sectors_list, r_q, inlet_hitboxes).
         """
+        c_core = central_color or CENTRAL_COLOR
         labels, sectors, r_q = self.classify_streamlines(
             q_ratio=q_ratio,
             n_sides=n_sides,
             theta=theta,
             rotation_deg=rotation_deg,
             spacing=spacing,
+            colors=peripheral_colors,
         )
 
         fig, (ax_inlet, ax_outlet) = plt.subplots(1, 2, figsize=figsize, dpi=dpi)
@@ -832,12 +847,12 @@ class MorphoVisualizer:
         )
         ax_inlet.add_patch(circle_2)
 
-        # Circle 1 (R = 2.5 mm): Central channel (inlet flow represented in red)
+        # Circle 1 (R = 2.5 mm): Central channel (inlet flow represented in red or custom color)
         circle_1 = Circle(
             (0, 0),
             radius=2.5,
-            facecolor=mcolors.to_rgba(CENTRAL_COLOR, alpha=0.22),
-            edgecolor=CENTRAL_COLOR,
+            facecolor=mcolors.to_rgba(c_core, alpha=0.22),
+            edgecolor=c_core,
             linestyle="-",
             linewidth=2.0,
             zorder=4,
@@ -989,7 +1004,7 @@ class MorphoVisualizer:
         ax_outlet.scatter(
             self.bottom_coords[mask_central, 0],
             self.bottom_coords[mask_central, 1],
-            c=CENTRAL_COLOR,
+            c=c_core,
             s=point_size,
             alpha=alpha,
             rasterized=True,
@@ -1028,11 +1043,55 @@ class MorphoVisualizer:
 
         plt.tight_layout(pad=0.8)
 
+        # Compute normalized hitboxes for inlets on ax_inlet
+        fig.canvas.draw()
+        bbox = fig.bbox
+        fig_w, fig_h = max(1.0, float(bbox.width)), max(1.0, float(bbox.height))
+
+        inlet_hitboxes = []
+        p_cen_x, p_cen_y = ax_inlet.transData.transform((0.0, 0.0))
+        p_cen_edge_x, _ = ax_inlet.transData.transform((2.5, 0.0))
+        r_cen_norm = abs(p_cen_edge_x - p_cen_x) / fig_w
+        inlet_hitboxes.append({
+            "id": "central",
+            "type": "central",
+            "index": 0,
+            "name": "Central inlet",
+            "u": p_cen_x / fig_w,
+            "v": (fig_h - p_cen_y) / fig_h,
+            "r": r_cen_norm,
+            "color": c_core,
+        })
+
+        for s in sectors:
+            mid_deg = (s.angle_start + s.angle_width / 2.0) % 360.0
+            mid_rad = math.radians(mid_deg)
+            cx = r_mid * math.cos(mid_rad)
+            cy = r_mid * math.sin(mid_rad)
+            p_x, p_y = ax_inlet.transData.transform((cx, cy))
+            p_edge_x, _ = ax_inlet.transData.transform((cx + 2.5, cy))
+            r_norm = abs(p_edge_x - p_x) / fig_w
+            inlet_hitboxes.append({
+                "id": f"peripheral_{s.index}",
+                "type": "peripheral",
+                "index": s.index,
+                "name": s.name,
+                "u": p_x / fig_w,
+                "v": (fig_h - p_y) / fig_h,
+                "r": r_norm,
+                "color": s.color,
+            })
+
+        self.last_inlet_hitboxes = inlet_hitboxes
+
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", transparent=(bg_color is None))
         plt.close(fig)
         buf.seek(0)
-        return PILImage.open(buf), sectors, r_q
+        img = PILImage.open(buf)
+        if return_hitboxes:
+            return img, sectors, r_q, inlet_hitboxes
+        return img, sectors, r_q
 
 
 def resolve_streamline_file(n: int, base_dir: Optional[Union[str, Path]] = None) -> Optional[Path]:

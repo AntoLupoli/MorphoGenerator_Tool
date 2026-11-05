@@ -715,12 +715,15 @@ class MorphoVisualizerRadially:
         show_nozzle_circle: bool = True,
         show_grid: bool = True,
         show_legend: bool = False,
-    ) -> Tuple[PILImage.Image, List[CoaxialLayer], float]:
+        central_color: Optional[str] = None,
+        return_hitboxes: bool = False,
+    ) -> Union[Tuple[PILImage.Image, List[CoaxialLayer], float], Tuple[PILImage.Image, List[CoaxialLayer], float, List[dict]]]:
         """Render both Top View (Coaxial Inlet) and Outlet planes side-by-side as a PIL Image.
 
         Returns:
-            Tuple of (pil_image, layers_list, r_q).
+            Tuple of (pil_image, layers_list, r_q) or (pil_image, layers_list, r_q, inlet_hitboxes).
         """
+        c_core = central_color or CENTRAL_COLOR
         labels, layers, r_q = self.classify_streamlines(
             q_ratio=q_ratio,
             n_layers=n_layers,
@@ -777,7 +780,7 @@ class MorphoVisualizerRadially:
             ax_inlet.scatter(
                 self.inlet_coords[mask_central, 0],
                 self.inlet_coords[mask_central, 1],
-                c=CENTRAL_COLOR,
+                c=c_core,
                 s=point_size,
                 alpha=alpha,
                 rasterized=True,
@@ -785,7 +788,7 @@ class MorphoVisualizerRadially:
             )
 
             # Core fluid boundary circle
-            core_circle = Circle((0, 0), radius=r_q, edgecolor=CENTRAL_COLOR, fill=False, linestyle="-", linewidth=1.5)
+            core_circle = Circle((0, 0), radius=r_q, edgecolor=c_core, fill=False, linestyle="-", linewidth=1.5)
             ax_inlet.add_patch(core_circle)
 
             # Concentric layer boundaries
@@ -821,7 +824,7 @@ class MorphoVisualizerRadially:
                 (0, 0),
                 radius=central_tube_radius,
                 edgecolor=WALL_COLOR,
-                facecolor=CENTRAL_COLOR,
+                facecolor=c_core,
                 linestyle="-",
                 linewidth=1.5,
                 zorder=5,
@@ -926,7 +929,7 @@ class MorphoVisualizerRadially:
         ax_outlet.scatter(
             self.bottom_coords[mask_central, 0],
             self.bottom_coords[mask_central, 1],
-            c=CENTRAL_COLOR,
+            c=c_core,
             s=point_size,
             alpha=alpha,
             rasterized=True,
@@ -965,11 +968,70 @@ class MorphoVisualizerRadially:
 
         plt.tight_layout(pad=0.8)
 
+        # Compute normalized hitboxes for inlets on ax_inlet
+        fig.canvas.draw()
+        bbox = fig.bbox
+        fig_w, fig_h = max(1.0, float(bbox.width)), max(1.0, float(bbox.height))
+
+        inlet_hitboxes = []
+        p_cen_x, p_cen_y = ax_inlet.transData.transform((0.0, 0.0))
+        p_cen_edge_x, _ = ax_inlet.transData.transform((2.5, 0.0))
+        r_cen_norm = abs(p_cen_edge_x - p_cen_x) / fig_w
+        inlet_hitboxes.append({
+            "id": "central",
+            "type": "central",
+            "index": 0,
+            "name": "Central inlet",
+            "u": p_cen_x / fig_w,
+            "v": (fig_h - p_cen_y) / fig_h,
+            "r": r_cen_norm,
+            "color": c_core,
+        })
+
+        if is_morpho_device:
+            inlet_step = 360.0 / len(layers) if layers else 360.0
+            r_inlets = (self.r_inlet_max + 12.5) / 2.0
+            for idx, layer in enumerate(layers):
+                angle_deg = idx * inlet_step
+                rad = math.radians(angle_deg)
+                cx = r_inlets * math.cos(rad)
+                cy = r_inlets * math.sin(rad)
+                p_x, p_y = ax_inlet.transData.transform((cx, cy))
+                p_edge_x, _ = ax_inlet.transData.transform((cx + 2.5, cy))
+                r_norm = abs(p_edge_x - p_x) / fig_w
+                inlet_hitboxes.append({
+                    "id": f"peripheral_{idx}",
+                    "type": "peripheral",
+                    "index": idx,
+                    "name": layer.name,
+                    "u": p_x / fig_w,
+                    "v": (fig_h - p_y) / fig_h,
+                    "r": r_norm,
+                    "color": layer.color,
+                })
+        else:
+            for idx, layer in enumerate(layers):
+                inlet_hitboxes.append({
+                    "id": f"peripheral_{idx}",
+                    "type": "peripheral",
+                    "index": idx,
+                    "name": layer.name,
+                    "u": p_cen_x / fig_w,
+                    "v": (fig_h - p_cen_y) / fig_h,
+                    "r": (layer.r_outer / 14.0) * r_cen_norm * (14.0 / 2.5),
+                    "color": layer.color,
+                })
+
+        self.last_inlet_hitboxes = inlet_hitboxes
+
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", transparent=(bg_color is None))
         plt.close(fig)
         buf.seek(0)
-        return PILImage.open(buf), layers, r_q
+        img = PILImage.open(buf)
+        if return_hitboxes:
+            return img, layers, r_q, inlet_hitboxes
+        return img, layers, r_q
 
     def render_outlet_pil(
         self,

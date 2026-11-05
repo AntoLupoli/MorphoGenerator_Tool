@@ -14,6 +14,7 @@ _TOOL_ROOT = Path(__file__).resolve().parents[2]
 if str(_TOOL_ROOT) not in sys.path:
     sys.path.insert(0, str(_TOOL_ROOT))
 
+import math
 import customtkinter
 from PIL import Image, ImageTk
 
@@ -30,6 +31,7 @@ from app.core.sector_renderer import (
     get_visualizer_for_n,
     calculate_physical_radius,
     CENTRAL_COLOR,
+    SIDE_PALETTE,
     BLADE_DOWN_COLOR,
     BLADE_UP_COLOR,
     WALL_COLOR,
@@ -42,6 +44,10 @@ from app.core.coaxial_renderer import (
     COAXIAL_COLOR_INNER,
     COAXIAL_COLOR_OUTER,
 )
+try:
+    from app.views.color_picker_dialog import InletColorDialog
+except ImportError:
+    from color_picker_dialog import InletColorDialog
 
 
 # Main View
@@ -76,7 +82,14 @@ class ParametersView(customtkinter.CTkFrame):
         self._radial_layers_var = customtkinter.StringVar(value="2")
         self._radial_mode_var = customtkinter.StringVar(value="Equal Area")
         self._radial_color_mode_var = customtkinter.StringVar(value="Alternating")
+        self._angular_color_mode_var = customtkinter.StringVar(value="Auto")
         self._radial_top_view_var = customtkinter.StringVar(value="Device")
+
+        # Custom inlet colors state
+        self._custom_central_color: str = CENTRAL_COLOR
+        self._custom_peripheral_colors: list[str] = list(SIDE_PALETTE)
+        self._current_inlet_hitboxes: list[dict] = []
+        self._last_img_display_box = (0, 0, 1, 1)
 
         # Mode selector (top)
         top_bar = customtkinter.CTkFrame(self, fg_color="transparent")
@@ -407,6 +420,8 @@ class ParametersView(customtkinter.CTkFrame):
             text_color=COLORS["text_tertiary"],
         )
         self._fwd_colored_image_label.pack(fill="both", expand=True, padx=PAD_MD, pady=(PAD_SM, 0))
+        self._fwd_colored_image_label.bind("<Motion>", self._on_colored_image_hover)
+        self._fwd_colored_image_label.bind("<Button-1>", self._on_colored_image_click)
 
         # Under-plot bar: Legend in center, Zoom scale docked in bottom-right
         self._fwd_blade_legend_frame = customtkinter.CTkFrame(
@@ -426,21 +441,28 @@ class ParametersView(customtkinter.CTkFrame):
         self._legend_row_blades = customtkinter.CTkFrame(blade_bar, fg_color="transparent")
         self._legend_row_blades.pack(anchor="center", padx=10, pady=(4, 2))
 
-        # Central inlet item
-        self._legend_central_inlet_box = customtkinter.CTkFrame(self._legend_row_blades, fg_color="transparent")
+        # Central inlet item (clickable to customize color)
+        self._legend_central_inlet_box = customtkinter.CTkFrame(self._legend_row_blades, fg_color="transparent", cursor="hand2")
         self._legend_central_inlet_box.pack(side="left", padx=(0, 10))
-        customtkinter.CTkLabel(
+        self._legend_central_dot = customtkinter.CTkLabel(
             self._legend_central_inlet_box,
             text="●",
             font=FONTS["body_bold"],
             text_color=CENTRAL_COLOR,
-        ).pack(side="left", padx=(0, 3))
-        customtkinter.CTkLabel(
+            cursor="hand2",
+        )
+        self._legend_central_dot.pack(side="left", padx=(0, 3))
+        self._legend_central_label = customtkinter.CTkLabel(
             self._legend_central_inlet_box,
             text="Central inlet",
             font=FONTS["caption"],
             text_color=COLORS["text_primary"],
-        ).pack(side="left")
+            cursor="hand2",
+        )
+        self._legend_central_label.pack(side="left")
+        self._legend_central_inlet_box.bind("<Button-1>", lambda e: self._open_inlet_color_dialog("central"))
+        self._legend_central_dot.bind("<Button-1>", lambda e: self._open_inlet_color_dialog("central"))
+        self._legend_central_label.bind("<Button-1>", lambda e: self._open_inlet_color_dialog("central"))
 
         # Peripheral inlets item (dynamic colored dots + single label)
         self._legend_peripheral_inlet_box = customtkinter.CTkFrame(self._legend_row_blades, fg_color="transparent")
@@ -582,7 +604,30 @@ class ParametersView(customtkinter.CTkFrame):
             height=32, width=100,
             command=self._toggle_autorotation,
         )
-        self._btn_autorot.pack(side="left", padx=(0, PAD_SM))
+        self._btn_autorot.pack(side="left", padx=(0, PAD_LG))
+
+        # Color mode selector for Angular
+        customtkinter.CTkLabel(
+            self._angular_config_panel, text="Colors:", font=FONTS["body"],
+            text_color=COLORS["text_primary"],
+        ).pack(side="left", padx=(0, PAD_SM))
+
+        self._angular_color_btn = customtkinter.CTkSegmentedButton(
+            self._angular_config_panel,
+            values=["Auto", "Custom"],
+            variable=self._angular_color_mode_var,
+            command=self._on_angular_color_mode_changed,
+            font=FONTS["caption"],
+            selected_color=COLORS["accent"],
+            selected_hover_color=COLORS["accent_hover"],
+            unselected_color=COLORS["bg_tertiary"],
+            unselected_hover_color=COLORS["bg_hover"],
+            text_color=COLORS["text_primary"],
+            corner_radius=CORNER_RADIUS,
+            height=30,
+        )
+        self._angular_color_btn.set("Auto")
+        self._angular_color_btn.pack(side="left", padx=(0, PAD_MD))
 
         # 2. Radial configuration sub-panel
         self._radial_config_panel = customtkinter.CTkFrame(parent, fg_color="transparent")
@@ -595,7 +640,7 @@ class ParametersView(customtkinter.CTkFrame):
 
         self._radial_color_btn = customtkinter.CTkSegmentedButton(
             self._radial_config_panel,
-            values=["Alternating", "Distinct"],
+            values=["Alternating", "Distinct", "Custom"],
             variable=self._radial_color_mode_var,
             command=self._on_radial_param_changed,
             font=FONTS["caption"],
@@ -609,6 +654,11 @@ class ParametersView(customtkinter.CTkFrame):
         )
         self._radial_color_btn.set("Alternating")
         self._radial_color_btn.pack(side="left", padx=(0, PAD_MD))
+
+        # 3. Custom Inlets quick bar (shows clickable chips when Custom color is active)
+        self._custom_inlets_bar = customtkinter.CTkFrame(parent, fg_color="transparent")
+        self._custom_inlets_scroll = customtkinter.CTkFrame(self._custom_inlets_bar, fg_color="transparent")
+        self._custom_inlets_scroll.pack(side="left", fill="x", expand=True)
 
     def _get_selected_inlet_count(self) -> int:
         try:
@@ -663,6 +713,9 @@ class ParametersView(customtkinter.CTkFrame):
                 self._on_side_inlet_box_changed(str(val))
 
     def _on_radial_param_changed(self, *args):
+        self._update_display_mode()
+
+    def _on_angular_color_mode_changed(self, *args):
         self._update_display_mode()
 
     def _update_display_mode(self, N: Optional[int] = None, Q: Optional[float] = None):
@@ -1048,8 +1101,12 @@ class ParametersView(customtkinter.CTkFrame):
             # Always use white background for clean plots (light theme)
             bg_hex = "#FFFFFF"
 
+            is_custom = (self._angular_color_mode_var.get() == "Custom")
+            c_core = self._custom_central_color if is_custom else CENTRAL_COLOR
+            p_colors = self._custom_peripheral_colors if is_custom else None
+
             # Render dual image (Inlet on left, Outlet on right, inside legends disabled to save space)
-            pil_img, sectors, r_q = viz.render_dual_pil(
+            pil_img, sectors, r_q, hitboxes = viz.render_dual_pil(
                 q_ratio=Q,
                 n_sides=n_sides,
                 theta=theta,
@@ -1065,7 +1122,11 @@ class ParametersView(customtkinter.CTkFrame):
                 show_legend=False,
                 n_blades=viz.n_blades,
                 show_blades=True,
+                central_color=c_core,
+                peripheral_colors=p_colors,
+                return_hitboxes=True,
             )
+            self._current_inlet_hitboxes = hitboxes
 
             # Store raw PIL image and rescale responsively to fit available width
             self._current_dual_pil = pil_img
@@ -1080,6 +1141,7 @@ class ParametersView(customtkinter.CTkFrame):
             # Update inlet markers in under-plot legend
             peripheral_colors = [s.color for s in sectors]
             self._update_under_plot_inlet_legend(peripheral_colors)
+            self._update_custom_inlets_bar()
 
         except Exception as e:
             print("Error rendering dual planes:", e)
@@ -1116,18 +1178,28 @@ class ParametersView(customtkinter.CTkFrame):
         try:
             n_layers = self._get_selected_radial_layers()
             mode = "equal_area"
-            color_mode = "alternating" if self._radial_color_mode_var.get() == "Alternating" else "distinct"
+            is_custom = (self._radial_color_mode_var.get() == "Custom")
+            c_core = self._custom_central_color if is_custom else CENTRAL_COLOR
+
+            if is_custom:
+                color_mode = "distinct"
+                r_colors = self._custom_peripheral_colors
+            else:
+                color_mode = "alternating" if self._radial_color_mode_var.get() == "Alternating" else "distinct"
+                r_colors = None
+
             top_view = "morphogenerator"
             r_split = None
 
             bg_hex = "#FFFFFF"
 
-            pil_img, layers, r_q = viz.render_dual_pil(
+            pil_img, layers, r_q, hitboxes = viz.render_dual_pil(
                 q_ratio=Q,
                 n_layers=n_layers,
                 mode=mode,
                 r_split=r_split,
                 color_mode=color_mode,
+                colors=r_colors,
                 top_view=top_view,
                 point_size=1.0,
                 alpha=0.75,
@@ -1137,7 +1209,10 @@ class ParametersView(customtkinter.CTkFrame):
                 show_nozzle_circle=True,
                 show_grid=True,
                 show_legend=False,
+                central_color=c_core,
+                return_hitboxes=True,
             )
+            self._current_inlet_hitboxes = hitboxes
 
             self._current_dual_pil = pil_img
             self._rescale_and_display_dual_image()
@@ -1151,6 +1226,7 @@ class ParametersView(customtkinter.CTkFrame):
             # Update inlet markers in under-plot legend
             peripheral_colors = [l.color for l in layers]
             self._update_under_plot_inlet_legend(peripheral_colors)
+            self._update_custom_inlets_bar()
 
         except Exception as e:
             print("Error rendering radial dual planes:", e)
@@ -1249,6 +1325,16 @@ class ParametersView(customtkinter.CTkFrame):
                 pass
             self._fwd_colored_image_label.configure(image=self._photo_ref_dual, text="")
 
+        # Store display bounding box for click/hover coordinate mapping
+        lbl_w = self._fwd_colored_image_label.winfo_width()
+        lbl_h = self._fwd_colored_image_label.winfo_height()
+        if lbl_w > 1 and lbl_h > 1:
+            off_x = max(0, (lbl_w - logical_w) // 2)
+            off_y = max(0, (lbl_h - logical_h) // 2)
+            self._last_img_display_box = (off_x, off_y, logical_w, logical_h)
+        else:
+            self._last_img_display_box = (0, 0, logical_w, logical_h)
+
         # 6. Ensure viewport starts at top so legend is in full view
         if canvas is not None and canvas.winfo_exists():
             try:
@@ -1261,6 +1347,16 @@ class ParametersView(customtkinter.CTkFrame):
         """Update the under-plot legend with Central inlet and dynamic Peripheral inlets markers."""
         if not hasattr(self, "_legend_peripheral_dots_frame") or not self._legend_peripheral_dots_frame.winfo_exists():
             return
+
+        inlet_type = self._inlet_type_var.get()
+        is_custom = (
+            (inlet_type == "Angular" and self._angular_color_mode_var.get() == "Custom") or
+            (inlet_type != "Angular" and self._radial_color_mode_var.get() == "Custom")
+        )
+        c_core = self._custom_central_color if is_custom else CENTRAL_COLOR
+
+        if hasattr(self, "_legend_central_dot") and self._legend_central_dot.winfo_exists():
+            self._legend_central_dot.configure(text_color=c_core)
 
         for w in self._legend_peripheral_dots_frame.winfo_children():
             try:
@@ -1278,14 +1374,188 @@ class ParametersView(customtkinter.CTkFrame):
                 side="left", padx=(0, 16), before=self._legend_down_blade_box
             )
 
-        for col in peripheral_colors:
+        for idx, col in enumerate(peripheral_colors):
             dot = customtkinter.CTkLabel(
                 self._legend_peripheral_dots_frame,
                 text="●",
                 font=FONTS["body_bold"],
                 text_color=col,
+                cursor="hand2",
             )
             dot.pack(side="left", padx=(0, 2))
+            dot.bind("<Button-1>", lambda e, k=idx: self._open_inlet_color_dialog(f"peripheral_{k}"))
+
+    def _find_hitbox_at(self, event_x: int, event_y: int) -> Optional[dict]:
+        """Find an inlet hitbox in the Left Top View corresponding to label pixel coordinates."""
+        if not self._current_inlet_hitboxes:
+            return None
+
+        off_x, off_y, disp_w, disp_h = getattr(self, "_last_img_display_box", (0, 0, 1, 1))
+        if disp_w <= 1 or disp_h <= 1:
+            disp_w = self._fwd_colored_image_label.winfo_width()
+            disp_h = self._fwd_colored_image_label.winfo_height()
+            off_x, off_y = 0, 0
+
+        rx = event_x - off_x
+        ry = event_y - off_y
+        if rx < 0 or ry < 0 or rx > disp_w or ry > disp_h:
+            return None
+
+        best_hit = None
+        best_dist = 999999.0
+
+        for hit in self._current_inlet_hitboxes:
+            cx_px = hit["u"] * disp_w
+            cy_px = hit["v"] * disp_h
+            r_px = max(16.0, hit["r"] * disp_w * 1.35)
+            dist = math.hypot(rx - cx_px, ry - cy_px)
+            if dist <= r_px and dist < best_dist:
+                best_dist = dist
+                best_hit = hit
+
+        return best_hit
+
+    def _on_colored_image_hover(self, event):
+        """Update cursor to hand2 when hovering over clickable inlet hitboxes on the Top View."""
+        hit = self._find_hitbox_at(event.x, event.y)
+        if hit is not None:
+            self._fwd_colored_image_label.configure(cursor="hand2")
+        else:
+            self._fwd_colored_image_label.configure(cursor="")
+
+    def _on_colored_image_click(self, event):
+        """Open custom color dialog when clicking directly on an inlet in the Top View."""
+        hit = self._find_hitbox_at(event.x, event.y)
+        if hit is not None:
+            self._open_inlet_color_dialog(hit["id"])
+
+    def _open_inlet_color_dialog(self, inlet_id: str):
+        """Open modern color picker for Central or Peripheral inlet."""
+        inlet_type = self._inlet_type_var.get()
+        # Automatically activate Custom mode
+        if inlet_type == "Angular":
+            if self._angular_color_mode_var.get() != "Custom":
+                self._angular_color_mode_var.set("Custom")
+                if hasattr(self, "_angular_color_btn") and self._angular_color_btn.winfo_exists():
+                    self._angular_color_btn.set("Custom")
+        else:
+            if self._radial_color_mode_var.get() != "Custom":
+                self._radial_color_mode_var.set("Custom")
+                if hasattr(self, "_radial_color_btn") and self._radial_color_btn.winfo_exists():
+                    self._radial_color_btn.set("Custom")
+
+        if inlet_id == "central":
+            name = "Central Inlet"
+            curr_c = self._custom_central_color
+            def_c = CENTRAL_COLOR
+            def apply_cb(new_c: str):
+                self._custom_central_color = new_c
+                self._dynamic_update_dual()
+        else:
+            try:
+                idx = int(inlet_id.replace("peripheral_", ""))
+            except ValueError:
+                idx = 0
+            name = f"Peripheral Inlet {idx + 1}" if inlet_type == "Angular" else f"Radial Ring {idx + 1}"
+            while len(self._custom_peripheral_colors) <= idx:
+                self._custom_peripheral_colors.append(SIDE_PALETTE[len(self._custom_peripheral_colors) % len(SIDE_PALETTE)])
+            curr_c = self._custom_peripheral_colors[idx]
+            def_c = SIDE_PALETTE[idx % len(SIDE_PALETTE)]
+            def apply_cb(new_c: str, target_idx=idx):
+                self._custom_peripheral_colors[target_idx] = new_c
+                self._dynamic_update_dual()
+
+        InletColorDialog(
+            parent=self,
+            inlet_name=name,
+            current_color=curr_c,
+            default_color=def_c,
+            on_apply=apply_cb,
+        )
+
+    def _reset_all_custom_colors(self):
+        """Reset all custom colors back to factory defaults."""
+        self._custom_central_color = CENTRAL_COLOR
+        self._custom_peripheral_colors = list(SIDE_PALETTE)
+        self._dynamic_update_dual()
+
+    def _update_custom_inlets_bar(self):
+        """Update clickable inlet chips bar when Custom color mode is active."""
+        if not hasattr(self, "_custom_inlets_bar") or not self._custom_inlets_bar.winfo_exists():
+            return
+
+        inlet_type = self._inlet_type_var.get()
+        is_custom = (
+            (inlet_type == "Angular" and self._angular_color_mode_var.get() == "Custom") or
+            (inlet_type != "Angular" and self._radial_color_mode_var.get() == "Custom")
+        )
+
+        if not is_custom:
+            self._custom_inlets_bar.pack_forget()
+            return
+
+        self._custom_inlets_bar.pack(fill="x", padx=PAD_LG, pady=(2, PAD_SM))
+
+        for w in self._custom_inlets_scroll.winfo_children():
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+        customtkinter.CTkLabel(
+            self._custom_inlets_scroll,
+            text="Inlets:",
+            font=FONTS["body_bold"],
+            text_color=COLORS["text_secondary"],
+        ).pack(side="left", padx=(0, 6))
+
+        # Central inlet chip
+        c_chip = customtkinter.CTkButton(
+            self._custom_inlets_scroll,
+            text="● Central",
+            font=FONTS["caption_bold"],
+            fg_color=COLORS["bg_tertiary"],
+            hover_color=COLORS["bg_hover"],
+            text_color=self._custom_central_color,
+            corner_radius=CORNER_RADIUS,
+            height=28,
+            width=75,
+            command=lambda: self._open_inlet_color_dialog("central"),
+        )
+        c_chip.pack(side="left", padx=(0, 4))
+
+        count = self._get_selected_inlet_count() if inlet_type == "Angular" else self._get_selected_radial_layers()
+        for idx in range(count):
+            if idx >= len(self._custom_peripheral_colors):
+                self._custom_peripheral_colors.append(SIDE_PALETTE[idx % len(SIDE_PALETTE)])
+            col = self._custom_peripheral_colors[idx]
+            lbl = f"● Inlet {idx + 1}" if inlet_type == "Angular" else f"● Ring {idx + 1}"
+            p_chip = customtkinter.CTkButton(
+                self._custom_inlets_scroll,
+                text=lbl,
+                font=FONTS["caption_bold"],
+                fg_color=COLORS["bg_tertiary"],
+                hover_color=COLORS["bg_hover"],
+                text_color=col,
+                corner_radius=CORNER_RADIUS,
+                height=28,
+                width=72,
+                command=lambda k=idx: self._open_inlet_color_dialog(f"peripheral_{k}"),
+            )
+            p_chip.pack(side="left", padx=(0, 4))
+
+        customtkinter.CTkButton(
+            self._custom_inlets_scroll,
+            text="↺ Reset",
+            font=FONTS["caption"],
+            fg_color=COLORS["bg_secondary"],
+            hover_color=COLORS["bg_hover"],
+            text_color=COLORS["text_tertiary"],
+            corner_radius=CORNER_RADIUS,
+            height=28,
+            width=64,
+            command=self._reset_all_custom_colors,
+        ).pack(side="left", padx=(8, 0))
 
     def _remove_sectors_legend(self):
         """Cleanup helper kept for backwards compatibility."""

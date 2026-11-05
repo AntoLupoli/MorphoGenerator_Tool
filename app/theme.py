@@ -69,8 +69,10 @@ BASE_FONTS = {
     "body":       (_TEXT, 13),
     "body_bold":  (_TEXT, 13, "bold"),
     "caption":    (_TEXT, 11),
+    "caption_bold": (_TEXT, 11, "bold"),
     "small":      (_TEXT, 10),
     "mono":       (_MONO, 12),
+    "mono_bold":  (_MONO, 12, "bold"),
     "mono_sm":    (_MONO, 10),
     # Sidebar navigation
     "nav_item":   (_TEXT, 14),
