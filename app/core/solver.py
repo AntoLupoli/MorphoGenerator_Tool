@@ -53,7 +53,7 @@ def inverse(metric: str, target: float, N: int) -> list:
 
     valid = []
     for r in roots:
-        if np.isreal(r):
+        if abs(np.imag(r)) < 1e-6:
             q = float(np.real(r))
             if correlations.Q_MIN <= q <= correlations.Q_MAX:
                 valid.append(round(q, 6))
@@ -70,8 +70,8 @@ def parametric_sweep(
 ) -> list:
     """Find all (Q, N) pairs whose output is within ±tolerance of *target*.
 
-    The sweep evaluates the polynomial densely over Q ∈ [Q_MIN, Q_MAX]
-    for each requested N, collecting every match.
+    Solves for exact roots of the cubic polynomial and local minima of absolute error
+    within [Q_MIN, Q_MAX], returning all matching branches for each requested N.
 
     Parameters
     ----------
@@ -84,44 +84,100 @@ def parametric_sweep(
     N_values : list[int], optional
         Which N values to sweep; defaults to all available.
     Q_step : float, optional
-        Resolution of the Q scan (default 0.001).
+        Resolution parameter (kept for backward compatibility).
 
     Returns
     -------
     list[dict] : Each dict has keys "N", "Q", "value", "error".
-                 Sorted by ascending absolute error.
+                 Sorted by ascending absolute error, then N, then Q.
     """
     if N_values is None:
         N_values = correlations.get_available_N(metric)
-
-    Q_range = np.arange(
-        correlations.Q_MIN,
-        correlations.Q_MAX + Q_step / 2,
-        Q_step,
-    )
 
     results = []
     for N in N_values:
         if N not in correlations.get_available_N(metric):
             continue
-        values = correlations.evaluate_range(metric, N, Q_range)
-        errors = np.abs(values - target)
-        mask = errors <= tolerance
 
-        if np.any(mask):
-            best_idx = np.argmin(errors[mask])
-            q = Q_range[mask][best_idx]
-            v = values[mask][best_idx]
-            e = errors[mask][best_idx]
-            
-            results.append({
-                "N":     int(N),
-                "Q":     round(float(q), 4),
-                "value": round(float(v), 6),
-                "error": round(float(e), 6),
-            })
+        a3, a2, a1, a0 = correlations.COEFFICIENTS[metric][N]
+        candidates = []
 
-    results.sort(key=lambda x: x["error"])
+        # 1. Exact roots of f(Q) = target
+        poly = [a3, a2, a1, a0 - target]
+        for r in np.roots(poly):
+            if abs(np.imag(r)) < 1e-6:
+                q = float(np.real(r))
+                if correlations.Q_MIN <= q <= correlations.Q_MAX:
+                    val = float(correlations.evaluate(metric, N, q))
+                    err = abs(val - target)
+                    if err <= tolerance:
+                        candidates.append({
+                            "N": int(N),
+                            "Q": round(q, 4),
+                            "value": round(val, 6),
+                            "error": round(err, 6),
+                        })
+
+        # 2. Critical points (local extrema of f(Q)) that don't cross target but are within tolerance
+        d_poly = [3 * a3, 2 * a2, a1]
+        for r in np.roots(d_poly):
+            if abs(np.imag(r)) < 1e-6:
+                q = float(np.real(r))
+                if correlations.Q_MIN <= q <= correlations.Q_MAX:
+                    val = float(correlations.evaluate(metric, N, q))
+                    err = abs(val - target)
+                    if err <= tolerance:
+                        f_double_prime = 6 * a3 * q + 2 * a2
+                        is_err_min = (val > target and f_double_prime > 0) or (val < target and f_double_prime < 0)
+                        if is_err_min:
+                            if not any(abs(c["Q"] - q) < 0.005 for c in candidates):
+                                candidates.append({
+                                    "N": int(N),
+                                    "Q": round(q, 4),
+                                    "value": round(val, 6),
+                                    "error": round(err, 6),
+                                })
+
+        # 3. Boundaries Q_MIN and Q_MAX if they are local minima of error within tolerance
+        for q_b in [correlations.Q_MIN, correlations.Q_MAX]:
+            val = float(correlations.evaluate(metric, N, q_b))
+            err = abs(val - target)
+            if err <= tolerance:
+                dq = 0.001 if q_b == correlations.Q_MIN else -0.001
+                val_in = float(correlations.evaluate(metric, N, q_b + dq))
+                if abs(val_in - target) >= err:
+                    if not any(abs(c["Q"] - q_b) < 0.005 for c in candidates):
+                        candidates.append({
+                            "N": int(N),
+                            "Q": round(q_b, 4),
+                            "value": round(val, 6),
+                            "error": round(err, 6),
+                        })
+
+        # 4. Dense grid fallback if no candidate found via roots/extrema
+        if not candidates:
+            Q_range = np.arange(correlations.Q_MIN, correlations.Q_MAX + Q_step / 2, Q_step)
+            values = correlations.evaluate_range(metric, N, Q_range)
+            errors = np.abs(values - target)
+            mask = errors <= tolerance
+            if np.any(mask):
+                best_idx = np.argmin(errors[mask])
+                q = Q_range[mask][best_idx]
+                v = values[mask][best_idx]
+                e = errors[mask][best_idx]
+                candidates.append({
+                    "N": int(N),
+                    "Q": round(float(q), 4),
+                    "value": round(float(v), 6),
+                    "error": round(float(e), 6),
+                })
+
+        # Add all unique candidates for this N
+        for cand in candidates:
+            if not any(r["N"] == cand["N"] and abs(r["Q"] - cand["Q"]) < 0.001 for r in results):
+                results.append(cand)
+
+    results.sort(key=lambda x: (x["error"], x["N"], x["Q"]))
     return results
 
 
