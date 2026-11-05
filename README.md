@@ -13,7 +13,7 @@
 
 ![img_1.png](img_1.png)
 
-### 2. Morphogenerator Parameters
+### 2. Simulate
 - **Simulate Mode**:
   - Real-time calculation of internal, external, and total **DSI** (Degree of Swirling Interaction) and petal geometry metrics.
   - Supports flow ratios Q in [0.01, 0.99] across nozzle counts N in {2, 3, 4, 5, 6}.
@@ -31,7 +31,7 @@
   ![img_2.png](img_2.png)
 
 
-### 3. Correlation Plots
+### 3. Graphs
 - Choose different variables to plot.
 - Interactive series selection, customizable styling, and direct image/vector export.
 
