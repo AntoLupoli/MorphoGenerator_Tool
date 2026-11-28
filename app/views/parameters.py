@@ -227,7 +227,7 @@ class ParametersView(customtkinter.CTkFrame):
         self._fwd_q_entry.bind("<KeyRelease>", self._on_fwd_q_entry_typed)
 
         self._fwd_q_slider = customtkinter.CTkSlider(
-            ctrl, from_=0.01, to=0.99, number_of_steps=98, width=170,
+            ctrl, from_=0.05, to=0.95, number_of_steps=90, width=170,
             button_color=COLORS["accent"],
             button_hover_color=COLORS["accent_hover"],
             progress_color=COLORS["accent"],
@@ -239,7 +239,7 @@ class ParametersView(customtkinter.CTkFrame):
 
         # Q info label
         customtkinter.CTkLabel(
-            ctrl, text="flow ratio  (0.01 – 0.99)",
+            ctrl, text="flow ratio  (0.05 – 0.95)",
             font=FONTS["caption"],
             text_color=COLORS["text_secondary"],
         ).grid(row=1, column=2, columnspan=3, padx=(PAD_LG, PAD_SM), pady=(0, PAD_SM), sticky="w")
@@ -928,7 +928,7 @@ class ParametersView(customtkinter.CTkFrame):
     def _on_fwd_q_entry_typed(self, event=None):
         try:
             val = float(self._fwd_q_entry.get().strip())
-            if 0.01 <= val <= 0.99:
+            if 0.05 <= val <= 0.95:
                 self._fwd_q_slider.set(val)
         except (ValueError, TypeError):
             pass
@@ -950,6 +950,12 @@ class ParametersView(customtkinter.CTkFrame):
         except (ValueError, TypeError):
             self._show_error_card(self._fwd_cards_frame,
                                   "Invalid input — enter numeric N and Q.")
+            return
+
+        if not (0.05 <= Q <= 0.95):
+            self._show_error_card(self._fwd_cards_frame,
+                                  f"Q = {Q} is out of UI range [0.05, 0.95].")
+            self._clear_fwd_image()
             return
 
         # Forward computation
@@ -1054,7 +1060,7 @@ class ParametersView(customtkinter.CTkFrame):
             q_snap_02 = round(round(Q / 0.02) * 0.02, 2)
             path_central = streamline_image_path(N, q_snap_02, view="central")
         if path_central is None:
-            q_snap_05 = max(0.01, round(round(Q / 0.05) * 0.05, 2))
+            q_snap_05 = min(0.95, max(0.05, round(round(Q / 0.05) * 0.05, 2)))
             path_central = streamline_image_path(N, q_snap_05, view="central")
 
         self._photo_ref_central = self._load_single_image(
@@ -1066,7 +1072,7 @@ class ParametersView(customtkinter.CTkFrame):
             q_snap_02 = round(round(Q / 0.02) * 0.02, 2)
             path_side = streamline_image_path(N, q_snap_02, view="side")
         if path_side is None:
-            q_snap_05 = max(0.01, round(round(Q / 0.05) * 0.05, 2))
+            q_snap_05 = min(0.95, max(0.05, round(round(Q / 0.05) * 0.05, 2)))
             path_side = streamline_image_path(N, q_snap_05, view="side")
 
         self._photo_ref_side = self._load_single_image(
@@ -1809,7 +1815,7 @@ class ParametersView(customtkinter.CTkFrame):
                 q_snap_02 = round(round(q_val / 0.02) * 0.02, 2)
                 path_central = streamline_image_path(n_val, q_snap_02, view="central")
             if path_central is None:
-                q_snap_05 = max(0.01, round(round(q_val / 0.05) * 0.05, 2))
+                q_snap_05 = min(0.95, max(0.05, round(round(q_val / 0.05) * 0.05, 2)))
                 path_central = streamline_image_path(n_val, q_snap_05, view="central")
 
             photo_c = self._load_single_image(path_central, lbl_central, "Central View Not Available")
@@ -1821,7 +1827,7 @@ class ParametersView(customtkinter.CTkFrame):
                 q_snap_02 = round(round(q_val / 0.02) * 0.02, 2)
                 path_side = streamline_image_path(n_val, q_snap_02, view="side")
             if path_side is None:
-                q_snap_05 = max(0.01, round(round(q_val / 0.05) * 0.05, 2))
+                q_snap_05 = min(0.95, max(0.05, round(round(q_val / 0.05) * 0.05, 2)))
                 path_side = streamline_image_path(n_val, q_snap_05, view="side")
 
             photo_s = self._load_single_image(path_side, lbl_side, "Side View Not Available")

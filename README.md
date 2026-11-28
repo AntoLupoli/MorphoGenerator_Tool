@@ -15,7 +15,7 @@
 
 ### 2. Simulate
 - **Simulate Mode**:
-  - Real-time calculation of internal, external, and total **DSI** (Degree of Swirling Interaction) and petal geometry metrics.
+  - Real-time calculation of internal, external, and total **DSI** (Degree of Shared Interface) and petal geometry metrics.
   - Supports flow ratios Q in [0.01, 0.99] across nozzle counts N in {2, 3, 4, 5, 6}.
   - Dynamic side inlet configuration: select number of peripheral inlets (0 to 10), angular width (theta), angular rotation (0° - 360°), and spacing distribution.
   - **Multi-Inlet Modes**:
